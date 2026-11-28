@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="io.github.liangforstudy.zymbot.core.body.GearTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-11-28T02:45:19.298Z" hostname="ip-10-0-141-76" time="0.006">
+  <properties/>
+  <testcase name="twoZombies_bareWithATotem_areFought_andTheLogSaysWhy()" classname="io.github.liangforstudy.zymbot.core.body.GearTest" time="0.002"/>
+  <testcase name="inSpectatorOrCreative_aZombieWalkingUp_isLeftAlone_andTheWalkGoesOn()" classname="io.github.liangforstudy.zymbot.core.body.GearTest" time="0.002"/>
+  <testcase name="aTotemOrTwoGoldenApples_raiseTheTierOne()" classname="io.github.liangforstudy.zymbot.core.body.GearTest" time="0.0"/>
+  <testcase name="healing_eatsAPlainGoldenAppleBeforeAnEnchantedOne()" classname="io.github.liangforstudy.zymbot.core.body.GearTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
