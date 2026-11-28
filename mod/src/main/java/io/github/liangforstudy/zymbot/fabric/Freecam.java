@@ -10,7 +10,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -29,19 +28,25 @@ import net.minecraft.world.phys.Vec3;
  *   <li>right-click: cancel the walk.</li>
  * </ul>
  * Toggled by the Freecam key (Options → Controls, unbound by default) or {@code /zbot freecam}.
- * The camera is an armor stand that is never added to the world, so nothing is sent for it.
+ * The camera is only a position and a direction kept here (Meteor's way, issue #16): the game's camera
+ * entity stays the player, and mixin.FreecamCameraMixin moves the view to these values each frame.
+ * Nothing is added to the world, so nothing is sent for it. (0.2.4 used an invisible armor stand as the
+ * camera entity; on 26.2 the view didn't follow its rotation, so the mouse seemed locked.)
  */
 final class Freecam {
     private static final double SPEED = 1.0, REACH = 256;
     /** What Ctrl last showed, so holding it on one thing shows it once. */
     private static String peeked;
 
-    private static ArmorStand camera;
+    private static boolean on;
+    /** The camera's eye: this tick's and last tick's, to draw smoothly between ticks. */
+    private static double x, y, z, xo, yo, zo;
+    private static float yaw, pitch;
     private static Object levelFor;
 
     private Freecam() {}
 
-    static boolean active() { return camera != null; }
+    static boolean active() { return on; }
 
     static String toggle(Minecraft mc) {
         if (active()) {
@@ -49,42 +54,43 @@ final class Freecam {
             return "freecam off";
         }
         if (mc.player == null || mc.level == null) return "not in a world";
-        camera = new ArmorStand(mc.level, mc.player.getX(), mc.player.getY(), mc.player.getZ());
-        camera.setInvisible(true);
-        camera.noPhysics = true;
         Vec3 eye = mc.player.getEyePosition();
-        camera.setPos(eye.x, eye.y - camera.getEyeHeight(), eye.z);
-        camera.setYRot(mc.player.getYRot());
-        camera.setXRot(mc.player.getXRot());
+        x = eye.x;
+        y = eye.y;
+        z = eye.z;
+        yaw = mc.player.getYRot();
+        pitch = mc.player.getXRot();
         syncOld();
         levelFor = mc.level;
-        mc.setCameraEntity(camera);
+        on = true;
         return "Freecam mode: click on a block to tell baritone to go there, right click to cancel";
     }
 
     static void stop(Minecraft mc) {
-        camera = null;
+        on = false;
         levelFor = null;
-        if (mc.player != null) mc.setCameraEntity(mc.player);
     }
 
     /** The mouse turned: the camera turns instead of the player (mixin.FreecamTurnMixin). */
     static boolean turn(double dx, double dy) {
-        if (camera == null) return false;
-        camera.turn(dx, dy);
+        if (!on) return false;
+        yaw += (float) dx * 0.15f;                            // the same scale Entity.turn uses
+        pitch = Math.max(-90f, Math.min(90f, pitch + (float) dy * 0.15f));
         return true;
     }
 
     private static void syncOld() {
-        camera.xo = camera.getX();
-        camera.yo = camera.getY();
-        camera.zo = camera.getZ();
-        camera.xOld = camera.getX();
-        camera.yOld = camera.getY();
-        camera.zOld = camera.getZ();
-        camera.yRotO = camera.getYRot();
-        camera.xRotO = camera.getXRot();
+        xo = x;
+        yo = y;
+        zo = z;
     }
+
+    // Read by mixin.FreecamCameraMixin (through FreecamHooks) while the frame is drawn.
+    static double x(float partial) { return xo + (x - xo) * partial; }
+    static double y(float partial) { return yo + (y - yo) * partial; }
+    static double z(float partial) { return zo + (z - zo) * partial; }
+    static float yaw() { return yaw; }
+    static float pitch() { return pitch; }
 
     /**
      * Start of the client tick, before the game reads the keys: take the human's movement keys and clicks
@@ -92,25 +98,27 @@ final class Freecam {
      * pressed) are left alone.
      */
     static void beforeTick(Minecraft mc) {
-        if (camera == null) return;
+        if (!on) return;
         if (mc.player == null || mc.level == null || mc.level != levelFor) {
             stop(mc);
             return;
         }
+        syncOld();
         if (mc.screen != null) return;                      // chat, a chest: the camera holds still
         var o = mc.options;
         boolean fwd = take(mc, o.keyUp), back = take(mc, o.keyDown), left = take(mc, o.keyLeft), right = take(mc, o.keyRight);
         boolean up = take(mc, o.keyJump), down = take(mc, o.keyShift);
         take(mc, o.keySprint);                              // Ctrl is for looking (below), and the player mustn't sprint
-        syncOld();
         double speed = SPEED;
         double f = (fwd ? 1 : 0) - (back ? 1 : 0), s = (left ? 1 : 0) - (right ? 1 : 0), v = (up ? 1 : 0) - (down ? 1 : 0);
         if (f != 0 || s != 0 || v != 0) {
-            double yaw = Math.toRadians(camera.getYRot());
-            double sin = Math.sin(yaw), cos = Math.cos(yaw);
+            double rad = Math.toRadians(yaw);
+            double sin = Math.sin(rad), cos = Math.cos(rad);
             double len = Math.max(1, Math.sqrt(f * f + s * s));
             double dx = (-sin * f + cos * s) / len * speed, dz = (cos * f + sin * s) / len * speed;
-            camera.setPos(camera.getX() + dx, camera.getY() + v * speed, camera.getZ() + dz);
+            x += dx;
+            y += v * speed;
+            z += dz;
         }
         peek(mc);
         while (o.keyAttack.consumeClick()) leftClick(mc);
@@ -144,13 +152,13 @@ final class Freecam {
 
     /** What the camera looks at, up to {@link #REACH} blocks: the nearer of a block and an entity. */
     private static Optional<Hit> look(Minecraft mc) {
-        Vec3 from = camera.getEyePosition();
-        Vec3 to = from.add(camera.getViewVector(1f).scale(REACH));
-        BlockHitResult b = mc.level.clip(new ClipContext(from, to, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, camera));
+        Vec3 from = new Vec3(x, y, z);
+        Vec3 to = from.add(Vec3.directionFromRotation(pitch, yaw).scale(REACH));
+        BlockHitResult b = mc.level.clip(new ClipContext(from, to, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, mc.player));
         double best = b.getType() == HitResult.Type.MISS ? Double.MAX_VALUE : b.getLocation().distanceToSqr(from);
         Entity nearest = null;
         for (Entity e : mc.level.entitiesForRendering()) {
-            if (e == mc.player || e == camera) continue;
+            if (e == mc.player) continue;
             var at = e.getBoundingBox().inflate(0.3).clip(from, to);
             if (at.isPresent() && at.get().distanceToSqr(from) < best) {
                 best = at.get().distanceToSqr(from);

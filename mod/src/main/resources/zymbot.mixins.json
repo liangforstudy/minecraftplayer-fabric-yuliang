@@ -7,6 +7,7 @@
     "BlockAckMixin",
     "BossHealthOverlayAccessor",
     "ContinueAttackMixin",
+    "FreecamCameraMixin",
     "FreecamTurnMixin",
     "GameRendererTracerMixin",
     "MinecraftAccessor",
